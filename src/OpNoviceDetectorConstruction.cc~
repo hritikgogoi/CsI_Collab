@@ -1,0 +1,796 @@
+//
+// ********************************************************************
+// * License and Disclaimer                                           *
+// *                                                                  *
+// * The  Geant4 software  is  copyright of the Copyright Holders  of *
+// * the Geant4 Collaboration.  It is provided  under  the terms  and *
+// * conditions of the Geant4 Software License,  included in the file *
+// * LICENSE and available at  http://cern.ch/geant4/license .  These *
+// * include a list of copyright holders.                             *
+// *                                                                  *
+// * Neither the authors of this software system, nor their employing *
+// * institutes,nor the agencies providing financial support for this *
+// * work  make  any representation or  warranty, express or implied, *
+// * regarding  this  software system or assume any liability for its *
+// * use.  Please see the license in the file  LICENSE  and URL above *
+// * for the full disclaimer and the limitation of liability.         *
+// *                                                                  *
+// * This  code  implementation is the result of  the  scientific and *
+// * technical work of the GEANT4 collaboration.                      *
+// * By using,  copying,  modifying or  distributing the software (or *
+// * any work based  on the software)  you  agree  to acknowledge its *
+// * use  in  resulting  scientific  publications,  and indicate your *
+// * acceptance of all terms of the Geant4 Software license.          *
+// ********************************************************************
+//
+//
+// Modified by hritik 11/2024
+//
+//....oooOO0OOooo........oooOO0OOooo........oooOO0OOooo........oooOO0OOooo......
+//....oooOO0OOooo........oooOO0OOooo........oooOO0OOooo........oooOO0OOooo......
+
+#include "OpNoviceDetectorConstruction.hh"
+
+#include "G4NistManager.hh"
+#include "G4OpticalParameters.hh"
+#include "G4LogicalBorderSurface.hh"
+#include "G4LogicalSkinSurface.hh"
+#include "G4OpticalSurface.hh"
+#include "G4Box.hh"
+#include "G4Tubs.hh"
+#include "G4LogicalVolume.hh"
+#include "G4ThreeVector.hh"
+#include "G4PVPlacement.hh"
+#include "G4VisAttributes.hh"
+#include "G4Colour.hh"
+#include "G4VSensitiveDetector.hh"
+
+
+#include <fstream>
+#include <iostream>
+#include <string>
+
+//....oooOO0OOooo........oooOO0OOooo........oooOO0OOooo........oooOO0OOooo......
+
+OpNoviceDetectorConstruction::OpNoviceDetectorConstruction()
+ : G4VUserDetectorConstruction(),
+   fScoringVolume(0)
+{
+   world_sizeXY = world_sizeZ = 5.0*m;
+}
+
+//....oooOO0OOooo........oooOO0OOooo........oooOO0OOooo........oooOO0OOooo......
+
+OpNoviceDetectorConstruction::~OpNoviceDetectorConstruction(){;}
+
+//....oooOO0OOooo........oooOO0OOooo........oooOO0OOooo........oooOO0OOooo......
+void OpNoviceDetectorConstruction::LoadParticleData(const std::string& filePath) {
+    std::ifstream inputFile(filePath);
+    if (!inputFile.is_open()) {
+        std::cerr << "Error: Could not open file " << filePath << std::endl;
+        return;
+    }
+
+
+ G4double energyValue, electronLightYield;
+    while (inputFile >> energyValue >> electronLightYield) {
+        particleData.emplace_back(energyValue * keV, electronLightYield);  // Store (energy, electron_light_yield)
+
+}
+    inputFile.close();
+}
+
+G4VPhysicalVolume* OpNoviceDetectorConstruction::Construct()
+{
+
+
+   // Load the values 
+    LoadParticleData("/home/hritik/NaI(Tl)/NaI_property/light_electron_energy.txt");
+
+// Assuming 'particleData' contains (energy, electron_light_yield, ...)
+std::vector<G4double> particleEnergy;
+std::vector<G4double> scintYieldElectron;
+
+// Extracting energy and electron_light_yield values from particleData
+for (const auto& data : particleData) {
+    particleEnergy.push_back(std::get<0>(data));          // Energy
+    scintYieldElectron.push_back(std::get<1>(data));      // Electron light yield
+}
+
+   // Material definition -------------------------------------
+   
+   // NaI scintillation definitions are modified from Master of Science Thesis of Nicolas Desplan, "Study and Simulation of a BC501A Scintillator". March 2013   
+
+   // Air
+   G4NistManager* nist = G4NistManager::Instance();
+   G4Material* world_mat = nist->FindOrBuildMaterial("G4_AIR");
+   G4double a,density,fracMass,z;
+   G4int ncomp,natoms;
+   G4String symbol;   
+   
+
+//Add Nai
+
+ G4Element* Na = new G4Element("Sodium", "Na", 11., 22.98977*g/mole);
+  G4Element* I  = new G4Element("Iodine", "I", 53., 126.90447*g/mole);
+  G4Element* Tl = new G4Element("Thallium", "Tl", 81., 204.3833*g/mole);
+  G4double density_NaI = 3.67*g/cm3;  // Typical density of NaI
+  G4Material* NaI = new G4Material("NaI", density_NaI, 2);
+  NaI->AddElement(Na, 1);  // 1 atom of Sodium
+  NaI->AddElement(I,  1);  // 1 atom of Iodine
+
+
+  // Adjust density for doped material (this is a rough approximation)
+  density_NaI = 3.67*g/cm3;  // Adjusted density for NaI(Tl)
+
+  // Define NaI(Tl) as a new material
+  G4Material* NaI_Tl = new G4Material("NaI_Tl", density_NaI, 3);
+  NaI_Tl->AddElement(Na, 49.5*perCent);  // 49.5% Sodium
+  NaI_Tl->AddElement(I,  50.0*perCent);  // 50.0% Iodine
+  NaI_Tl->AddElement(Tl, 0.5*perCent);   // 0.5% Thallium by weight
+/*
+  // NaI  
+   a = 1.00794*g/mole;
+   G4Element* elHydrogen = new G4Element("Hydrogen", symbol="H",z=1.,a);
+   a = 12.0107*g/mole;
+   G4Element* elCarbon = new G4Element("Carbon", symbol="C",z=6.,a);
+   density = 3.67*g/cm3;
+   G4Material* NaI = new G4Material("NaI",density,ncomp=2);
+   NaI->AddElement(elHydrogen,fracMass=9.2*perCent);
+   NaI->AddElement(elCarbon,fracMass=90.8*perCent);
+*/
+   // Container (Aluminum)
+   a = 26.9815*g/mole;
+   G4Element* elAluminum = new G4Element("Aluminum", symbol="Al",z=13.,a);
+   density = 2.6989*g/cm3;
+   G4Material* matContainerScintillator = new G4Material("Container Scintillator", density,ncomp=1);
+   matContainerScintillator->AddElement(elAluminum,fracMass=100.*perCent);
+
+   // Glass (window for detector and PM tube)
+   a = 28.0855*g/mole;
+   G4Element* elSilicon = new G4Element("Silicon", symbol="Si",z=14.,a);
+   a = 15.9994*g/mole;
+   G4Element* elOxygen = new G4Element("Oxygen", symbol="O",z=8.,a);
+   density = 2.648*g/cm3;
+   G4Material* Glass = new G4Material("Glass",density,ncomp=2);
+   Glass->AddElement(elOxygen,natoms=2);
+   Glass->AddElement(elSilicon,natoms=1);
+   
+   // Scintillation Parameter Initialization
+   //G4OpticalParameters::Instance()->SetScintEnhancedTimeConstants(true);
+   //G4OpticalParameters::Instance()->SetTrackSecondariesFirst(true);
+   G4OpticalParameters::Instance()->SetScintByParticleType(true);
+   G4OpticalParameters::Instance()->SetScintFiniteRiseTime(true);  
+
+   // Glass Optical Properties
+   
+   std::vector<G4double> PhotonEnergyGlass         = { 2.39*eV, 2.48*eV, 2.61*eV, 2.76*eV, 2.84*eV, 2.92*eV, 3.10*eV, 3.20*eV, 3.31*eV };
+   std::vector<G4double> RefractiveIndexGlass =      { 1.53, 1.53, 1.53, 1.53, 1.53, 1.53, 1.53, 1.53, 1.53 };
+   std::vector<G4double> AbsorptionGlass =           { 4.81*m, 4.81*m, 4.81*m, 4.81*m, 4.81*m, 4.81*m, 4.81*m, 4.81*m, 4.81*m }; // (lower value)
+    
+   G4MaterialPropertiesTable* MPTGlass = new G4MaterialPropertiesTable(); 
+
+   MPTGlass->AddProperty("RINDEX", PhotonEnergyGlass, RefractiveIndexGlass); //index of refraction
+   MPTGlass->AddProperty("ABSLENGTH", PhotonEnergyGlass, AbsorptionGlass);
+
+   G4cout << "Glass G4MaterialPropertiesTable:" << G4endl;
+   MPTGlass->DumpTable();
+
+   Glass->SetMaterialPropertiesTable(MPTGlass);
+
+ 
+   // Scintillator Optical Properties 
+    
+   std::vector<G4double> photonEnergyNaI =         { 2.39*eV, 2.40*eV, 2.42*eV, 2.45*eV, 2.47*eV, 2.49*eV, 2.52*eV, 2.55*eV, 2.57*eV, 2.59*eV,
+                                                       2.62*eV, 2.64*eV, 2.66*eV, 2.67*eV, 2.70*eV, 2.71*eV, 2.72*eV, 2.74*eV, 2.75*eV, 2.76*eV,
+                                                       2.77*eV, 2.78*eV, 2.80*eV, 2.82*eV, 2.83*eV, 2.86*eV, 2.87*eV, 2.88*eV, 2.89*eV, 2.90*eV,
+                                                       2.91*eV, 2.93*eV, 2.94*eV, 2.95*eV, 2.97*eV, 2.98*eV, 2.99*eV, 3.00*eV, 3.01*eV, 3.02*eV,
+                                                       3.04*eV, 3.08*eV};
+                                                        
+   // I collected the value from(NaI(Tl) of ref_index is 1.85) https://www.berkeleynucleonics.com/nai-sodium-iodide#:~:text=The%20longtime%20work%20horse%20for,operate%20them%20with%20one%20hand.
+ 
+  std::vector<G4double> refractiveIndexNaI      = { 1.85, 1.85, 1.85, 1.85, 1.85, 1.85, 1.85, 1.85, 1.85, 1.85,
+                                                        1.85, 1.85, 1.85, 1.85, 1.85, 1.85, 1.85, 1.85, 1.85, 1.85,
+                                                        1.85, 1.85, 1.85, 1.85, 1.85, 1.85, 1.85, 1.85, 1.85, 1.85,
+                                                        1.85, 1.85, 1.85, 1.85, 1.85, 1.85, 1.85, 1.85, 1.85, 1.85,
+                                                        1.85, 1.85};
+
+
+   // ELJEN data sheet has absorption length as 2.5 to 3m
+   std::vector<G4double> absorptionNaI           = { 7.0*m, 7.0*m, 7.0*m, 7.0*m, 7.0*m, 7.0*m, 7.0*m, 7.0*m, 7.0*m, 7.0*m,
+                                                       7.0*m, 7.0*m, 7.0*m, 7.0*m, 7.0*m, 7.0*m, 7.0*m, 7.0*m, 7.0*m, 7.0*m,
+                                                       7.0*m, 7.0*m, 7.0*m, 7.0*m, 7.0*m, 7.0*m, 7.0*m, 7.0*m, 7.0*m, 7.0*m,
+                                                       7.0*m, 7.0*m, 7.0*m, 7.0*m, 7.0*m, 7.0*m, 7.0*m, 7.0*m, 7.0*m, 7.0*m,
+                                                       7.0*m, 7.0*m}; // (lower value)
+  
+
+   std::vector<G4double> scintComponent1NaI =      { 0.08, 0.09, 0.09, 0.10, 0.11, 0.13, 0.15, 0.17, 0.19, 0.22,
+                                                       0.25, 0.27, 0.29, 0.33, 0.36, 0.40, 0.43, 0.47, 0.52, 0.57,
+                                                       0.63, 0.65, 0.68, 0.70, 0.70, 0.70, 0.73, 0.78, 0.84, 0.91,
+                                                       0.97, 0.99, 0.97, 0.95, 0.90, 0.82, 0.75, 0.58, 0.42, 0.29,
+                                                       0.19, 0.08};
+                                                        
+   std::vector<G4double> scintComponent2NaI =      { 0.08, 0.09, 0.09, 0.10, 0.11, 0.13, 0.15, 0.17, 0.19, 0.22,
+                                                       0.25, 0.27, 0.29, 0.33, 0.36, 0.40, 0.43, 0.47, 0.52, 0.57,
+                                                       0.63, 0.65, 0.68, 0.70, 0.70, 0.70, 0.73, 0.78, 0.84, 0.91,
+                                                       0.97, 0.99, 0.97, 0.95, 0.90, 0.82, 0.75, 0.58, 0.42, 0.29,
+                                                       0.19, 0.08};
+                                                        
+   std::vector<G4double> scintComponent3NaI =      { 0.08, 0.09, 0.09, 0.10, 0.11, 0.13, 0.15, 0.17, 0.19, 0.22,
+                                                       0.25, 0.27, 0.29, 0.33, 0.36, 0.40, 0.43, 0.47, 0.52, 0.57,
+                                                       0.63, 0.65, 0.68, 0.70, 0.70, 0.70, 0.73, 0.78, 0.84, 0.91,
+                                                       0.97, 0.99, 0.97, 0.95, 0.90, 0.82, 0.75, 0.58, 0.42, 0.29,
+                                                       0.19, 0.08};
+   
+   G4MaterialPropertiesTable* MPTNaI = new G4MaterialPropertiesTable(); 
+
+   MPTNaI->AddProperty("RINDEX", photonEnergyNaI, refractiveIndexNaI);
+   MPTNaI->AddProperty("ABSLENGTH", photonEnergyNaI, absorptionNaI);
+   MPTNaI->AddProperty("SCINTILLATIONCOMPONENT1", photonEnergyNaI, scintComponent1NaI);
+   MPTNaI->AddProperty("SCINTILLATIONCOMPONENT2", photonEnergyNaI, scintComponent2NaI);
+   //MPTNaI->AddProperty("SCINTILLATIONCOMPONENT3", photonEnergyNaI, scintComponent3NaI);
+
+   
+/* std::vector<G4double> particleEnergy       = 
+{
+7.01981* keV ,
+9.53087* keV ,
+14.63917* keV ,
+22.38193* keV ,
+33.5387* keV ,
+48.93607* keV ,
+73.69604* keV ,
+106.10083* keV ,
+151.22935* keV ,
+216.75778* keV ,
+311.15553* keV ,
+443.81068* keV 
+
+};
+                                                        
+
+   std::vector<G4double> scintYieldElectron    = 
+{
+20167.9984,
+20360.6128,
+20322.1568,
+19869.3792,
+19349.3872,
+18877.3816,
+18347.692,
+17846.928,
+17480.9272,
+17124.4568,
+16931.8424,
+16720
+
+}; // B. D. Rooney and J. D. Valentine, “Benchmarking the Compton Coincidence Technique for Measuring Electron Response Non-Proportionality in Inorganic Scintillators”, IEEE T ransactions on Nuclear Science, vol 43, no. 3, pp. 1271-1276, Jun. 1996.
+                                               
+   std::vector<G4double> scintYieldProton      = {
+20167.9984,
+20360.6128,
+20322.1568,
+19869.3792,
+19349.3872,
+18877.3816,
+18347.692,
+17846.928,
+17480.9272,
+17124.4568,
+16931.8424,
+16720
+
+}; //Verbinski et. al. NIM 65 (1968) pp 8-25
+                                               
+   std::vector<G4double> scintYieldDeuteron    = {
+
+20167.9984,
+20360.6128,
+20322.1568,
+19869.3792,
+19349.3872,
+18877.3816,
+18347.692,
+17846.928,
+17480.9272,
+17124.4568,
+16931.8424,
+16720
+
+}; //assumed same as proton because no other data
+                                               
+   std::vector<G4double> scintYieldTriton      = {
+
+20167.9984,
+20360.6128,
+20322.1568,
+19869.3792,
+19349.3872,
+18877.3816,
+18347.692,
+17846.928,
+17480.9272,
+17124.4568,
+16931.8424,
+16720
+
+};   //assumed same as proton because no other data
+                                               
+   std::vector<G4double> scintYieldAlpha       = {
+
+20167.9984,
+20360.6128,
+20322.1568,
+19869.3792,
+19349.3872,
+18877.3816,
+18347.692,
+17846.928,
+17480.9272,
+17124.4568,
+16931.8424,
+16720
+
+};  //Verbinski et. al. NIM 65 (1968) pp 8-25
+                                               
+   std::vector<G4double> scintYieldCarbon      = {
+
+20167.9984,
+20360.6128,
+20322.1568,
+19869.3792,
+19349.3872,
+18877.3816,
+18347.692,
+17846.928,
+17480.9272,
+17124.4568,
+16931.8424,
+16720
+
+}; 
+
+*/
+ //Verbinski et. al. NIM 65 (1968) pp 8-25
+     
+  // Now add the property to the material properties table
+   MPTNaI->AddProperty("ELECTRONSCINTILLATIONYIELD", particleEnergy.data(), scintYieldElectron.data(), particleEnergy.size());
+                                               
+   MPTNaI->AddProperty("PROTONSCINTILLATIONYIELD", particleEnergy.data(), scintYieldElectron.data(), particleEnergy.size());
+   MPTNaI->AddProperty("DEUTERONSCINTILLATIONYIELD", particleEnergy.data(), scintYieldElectron.data(), particleEnergy.size());
+   MPTNaI->AddProperty("TRITONSCINTILLATIONYIELD", particleEnergy.data(), scintYieldElectron.data(), particleEnergy.size());
+   MPTNaI->AddProperty("ALPHASCINTILLATIONYIELD", particleEnergy.data(), scintYieldElectron.data(), particleEnergy.size());
+   MPTNaI->AddProperty("IONSCINTILLATIONYIELD",particleEnergy.data(), scintYieldElectron.data(), particleEnergy.size());   
+    
+   MPTNaI->AddConstProperty("ELECTRONSCINTILLATIONYIELD1",0.87); //Relative yield of component 1 for electrons
+   MPTNaI->AddConstProperty("ELECTRONSCINTILLATIONYIELD2",0.13); //Relative yield of component 2
+   MPTNaI->AddConstProperty("ELECTRONSCINTILLATIONYIELD3",0.001); //Relative yield of component 3
+    
+   MPTNaI->AddConstProperty("PROTONSCINTILLATIONYIELD1",0.80); //Relative yield of component 1 for protons (estimate from literature)
+   MPTNaI->AddConstProperty("PROTONSCINTILLATIONYIELD2",0.20); //Relative yield of component 2
+   MPTNaI->AddConstProperty("PROTONSCINTILLATIONYIELD3",0.001); //Relative yield of component 3
+    
+   MPTNaI->AddConstProperty("DEUTERONSCINTILLATIONYIELD1",0.80); //Relative yield of component 1 for deuterons (use proton value)
+   MPTNaI->AddConstProperty("DEUTERONSCINTILLATIONYIELD2",0.20); //Relative yield of component 2
+   MPTNaI->AddConstProperty("DEUTERONSCINTILLATIONYIELD3",0.001); //Relative yield of component 3
+    
+   MPTNaI->AddConstProperty("TRITONSCINTILLATIONYIELD1",0.80); //Relative yield of component 1 for tritons (use proton value)
+   MPTNaI->AddConstProperty("TRITONSCINTILLATIONYIELD2",0.20); //Relative yield of component 2
+   MPTNaI->AddConstProperty("TRITONSCINTILLATIONYIELD3",0.001); //Relative yield of component 3
+    
+   MPTNaI->AddConstProperty("ALPHASCINTILLATIONYIELD1",0.74); //Relative yield of component 1 for alphas (estimate from literature)
+   MPTNaI->AddConstProperty("ALPHASCINTILLATIONYIELD2",0.26); //Relative yield of component 2
+   MPTNaI->AddConstProperty("ALPHASCINTILLATIONYIELD3",0.001); //Relative yield of component 3
+    
+   MPTNaI->AddConstProperty("IONSCINTILLATIONYIELD1",0.74); //Relative yield of component 1 for carbon ions(use alpha value)
+   MPTNaI->AddConstProperty("IONSCINTILLATIONYIELD2",0.26); //Relative yield of component 2
+   MPTNaI->AddConstProperty("IONSCINTILLATIONYIELD3",0.001); //Relative yield of component 3
+    
+
+   MPTNaI->AddConstProperty("RESOLUTIONSCALE",1.0);      // statistical fluctuation of number of scintillation photons is RESOLUTIONSCALE*sqrt(MeanNumberPhotons)
+                                                           // so accounts for Fano factor (<1) or intrinsic resolution due to impurities (>1)
+                                                            
+   MPTNaI->AddConstProperty("SCINTILLATIONTIMECONSTANT1",230*ns);  // fast com found in website
+   MPTNaI->AddConstProperty("SCINTILLATIONTIMECONSTANT2",1.6*us);  // slow component
+  // MPTNaI->AddConstProperty("SCINTILLATIONTIMECONSTANT3",1.6*us); //found in the page  
+    
+   MPTNaI->AddConstProperty("SCINTILLATIONRISETIME1", 1.0*ns); // fast component
+   MPTNaI->AddConstProperty("SCINTILLATIONRISETIME2", 1.0*ns); // slow component
+   MPTNaI->AddConstProperty("SCINTILLATIONRISETIME3", 1.0*ns); // very slow component
+    
+
+   G4cout << "NaI G4MaterialPropertiesTable:" << G4endl;
+   MPTNaI->DumpTable();
+   NaI_Tl->SetMaterialPropertiesTable(MPTNaI);
+
+   // World
+   world_sizeZ = 5.0*m;
+   world_sizeXY = world_sizeZ;
+   G4Box* worldBox = new G4Box("G4Box World",0.5*world_sizeXY,0.5*world_sizeXY,0.5*world_sizeZ);
+   G4LogicalVolume* logicWorld = new G4LogicalVolume(worldBox,world_mat,"LogicalWorld");
+   G4VPhysicalVolume* physWorld = new G4PVPlacement(0, //no rotation
+                                                    G4ThreeVector(), //at (0,0,0)
+                                                    logicWorld, //its logical volume
+                                                    "PhysicalWorld", //its name
+                                                    0, //its mother volume
+                                                    false, //no boolean operation
+                                                    0, //copy number
+                                                    0); //overlaps checking
+
+   // Scintillator - NaI 2"x2"
+   //// Scintillator - NaI 0.5"x0.5"
+   G4double diScint = 0.0*cm;      // inner scintillator diameter
+   G4double doScint = 51*mm; // outer scintillator diameter
+   G4double lScint  = 102*mm; // scintillator length
+   //G4double doScint = 0.5*2.54*cm; // outer scintillator diameter
+   //G4double lScint  = 0.5*2.54*cm; // scintillator length
+
+   G4Tubs* scintillatorTub = new G4Tubs("G4Tubs Scintillator", diScint*0.5, doScint*0.5, lScint*0.5, 0.*deg,360.*deg);
+    logicScintillator = new G4LogicalVolume(scintillatorTub,NaI_Tl,"LogicalScintillator",0,0,0);
+   G4VPhysicalVolume* physScintillator = new G4PVPlacement(0,G4ThreeVector(), logicScintillator,"PhysicalScintillator",logicWorld,false,0);
+
+   // Scintillator Container (an open ended hollow cylinder surrounding the scintillator)
+   G4double tSContainer = 0.2*cm; // container wall thickness
+   G4double diSContainer = doScint; // container inner diameter
+   G4double doSContainer = diSContainer + tSContainer*2.0; // container outer diameter
+   G4double lSContainer = lScint + tSContainer*2.0; // container length
+
+   G4Tubs* scintillatorContainer = new G4Tubs("G4Tubs Container", diSContainer*0.5, doSContainer*0.5, lSContainer*0.5, 0.*deg, 360.*deg);
+   G4LogicalVolume* logicContainer = new G4LogicalVolume(scintillatorContainer,matContainerScintillator,"LogicalContainer",0,0,0);
+   G4VPhysicalVolume* physContainer = new G4PVPlacement(0,G4ThreeVector(), logicContainer,"PhysicalContainer",logicWorld,false,0);
+
+   // Scintillator Front Container (solid front plate)
+   G4double diSContainerF = 0.0*cm;  // inner diameter
+   G4double doSContainerF = doScint; // outer diameter
+   G4double lSContainerF = tSContainer; // length
+   G4double xSContainerF = 0.0;  // coords of center of container
+   G4double ySContainerF = 0.0;
+   G4double zSContainerF = -(lScint+tSContainer)*0.5;
+   
+   G4Tubs* scintillatorContainerFront = new G4Tubs("G4Tubs Front Container", diSContainerF*0.5, doSContainerF*0.5, lSContainerF*0.5, 0.*deg, 360.*deg);
+   G4LogicalVolume* logicContainerFront = new G4LogicalVolume(scintillatorContainerFront,matContainerScintillator, "LogicalFrontContainer",0,0,0);
+   G4VPhysicalVolume* physContainerFront = new G4PVPlacement(0,G4ThreeVector(xSContainerF,ySContainerF,zSContainerF),logicContainerFront,"PhysicalFrontContainer", logicWorld,false,0);
+
+   // Scintillator Back Container(solid back plate)
+   G4double diSContainerB = 0.0*cm;  // inner diameter
+   G4double doSContainerB = doScint; // outer diameter
+   G4double lSContainerB = tSContainer; // length
+   G4double xSContainerB = 0.0;  // coords of center of container
+   G4double ySContainerB = 0.0;
+   G4double zSContainerB = (lScint+tSContainer)*0.5;
+
+   G4Tubs* scintillatorContainerBack = new G4Tubs("G4Tubs Back Container", diSContainerB*0.5, doSContainerB*0.5, lSContainerB*0.5, 0.*deg, 360.*deg);
+   G4LogicalVolume* logicContainerBack = new G4LogicalVolume(scintillatorContainerBack,Glass,"LogicalBackContainer",0,0,0);
+   //G4LogicalVolume* logicContainerBack = new G4LogicalVolume(scintillatorContainerBack,matContainerScintillator,"Logical Back Container",0,0,0);
+   G4VPhysicalVolume* physContainerBack = new G4PVPlacement(0, G4ThreeVector(xSContainerB,ySContainerB,zSContainerB),logicContainerBack,"PhysicalBackContainer", logicWorld, false,0);
+
+   // PM Glass (front glass plate of PMT)
+   G4double diPMF = 0.0*cm;        // inner diameter
+   G4double doPMF = doSContainerB; // outer diameter
+   G4double lPMF = lSContainerB; // length
+   G4double xPMF = 0.0;  // coords of center of container
+   G4double yPMF = 0.0;
+   G4double zPMF = zSContainerB+lSContainerB*0.5+lPMF*0.5;
+
+   G4Tubs* PMTubFront = new G4Tubs("G4Tubs PM Tub Front", diPMF*0.5, doPMF*0.5, lPMF*0.5, 0.*deg, 360.*deg);
+   logicPMTubFront = new G4LogicalVolume(PMTubFront,Glass, "LogicalPMTubFront",0,0,0);
+   G4VPhysicalVolume* physPMTubFront = new G4PVPlacement(0,G4ThreeVector(xPMF,yPMF,zPMF), logicPMTubFront,"PhysicalPMTubeFront", logicWorld,false,0);
+
+   // PM - photomultiplier is modeled as hollow tube coaxial with scintillator container and same thickness
+   G4double diPM = diSContainer; // inner diameter
+   G4double doPM = doSContainer; // outer diameter
+   G4double lPM = 10.0*cm; // length
+   G4double xPM = 0.0;  // coords of center of PMT
+   G4double yPM = 0.0;
+   G4double zPM = zPMF-lPMF*0.5+lPM*0.5;
+
+   G4Tubs* PMTub = new G4Tubs("G4Tubs PM Tub", diPM*0.5, doPM*0.5, lPM*0.5, 0.*deg, 360.*deg);
+   G4LogicalVolume* logicPMTub = new G4LogicalVolume(PMTub,Glass, "logicalPMTub",0,0,0);
+   G4VPhysicalVolume* physPMTub = new G4PVPlacement(0,G4ThreeVector(xPM,yPM,zPM),logicPMTub,"PhysicalPMTube",logicWorld,false,0);
+
+   // Set Front Face of PMT as scoring volume
+   //
+   fScoringVolume = logicPMTubFront;
+
+   //Make front and sides of container reflective, make back (PMT side) a dielectric
+   //
+   //Front 
+   G4OpticalSurface* OpSurface_Front = new G4OpticalSurface("ScintillatorFrontSurface");
+
+   G4LogicalBorderSurface* Surface_Front = new G4LogicalBorderSurface("ScintillatorFrontSurface",physScintillator,physContainerFront,OpSurface_Front);
+
+   OpSurface_Front -> SetType(dielectric_metal);
+   //OpSurface_Front -> SetType(dielectric_dielectric);
+   OpSurface_Front -> SetModel(glisur);
+   OpSurface_Front -> SetFinish(polished);
+   //OpSurface_Front -> SetFinish(ground);
+   //OpSurface_Front -> SetPolish(0.0); // not needed for SetFinish(polished)
+   //OpSurface_Front -> SetPolish(1.0);
+   //OpSurface_Front -> SetPolish(-1.0); 
+
+   //G4double sigma_alpha = 0.1; //  needed for specularlobe reflection type; value is in rad
+
+   ////OpSurface_Front -> SetType(dielectric_metal);
+   //OpSurface_Front -> SetType(dielectric_dielectric);
+   //OpSurface_Front -> SetModel(unified);
+   ////OpSurface_Front -> SetFinish(polished);
+   //OpSurface_Front -> SetSigmaAlpha(sigma_alpha);
+   //OpSurface_Front -> SetFinish(polishedfrontpainted);
+   ////OpSurface_Front -> SetFinish(polishedbackpainted);
+   ////OpSurface_Front -> SetFinish(ground);
+   ////OpSurface_Front -> SetFinish(groundfrontpainted);
+   ////OpSurface_Front -> SetFinish(groundbackpainted);
+ 
+   std::vector<G4double> pp_Front = {2.39*eV, 3.31*eV};
+   // default is sl=ss=bs=0, lambertian=1 and sl+ss+bs+lambertian=1
+   //std::vector<G4double> specularlobe_Front = {0.0, 0.0};
+   //std::vector<G4double> specularspike_Front = {1.0, 1.0};
+   //std::vector<G4double> specularlobe_Front = {1.0, 1.0};
+   //std::vector<G4double> specularspike_Front = {0.0, 0.0};
+   //std::vector<G4double> backscatter_Front = {0.0, 0.0};
+   //std::vector<G4double> rindex_Front = {1.50, 1.50};  //Borosilicate glass - change to appropriate material not needed for front painted
+   //std::vector<G4double> rindex_Front = {1.00, 1.00}; //air
+   //std::vector<G4double> rindex_Front = {1.366, 0.29}; //Aluminum
+   //std::vector<G4double> rrindex_Front = {1.366, 0.29}; //Aluminum
+   //std::vector<G4double> irindex_Front = {7.405, 3.30}; //Aluminum
+   //std::vector<G4double> rrindex_Front = {0.001, 0.001}; //~0
+   //std::vector<G4double> irindex_Front = {0.000, 0.000}; //~0
+
+   //std::vector<G4double> reflectivity_Front = {0.75, 0.75};
+   //std::vector<G4double> reflectivity_Front = {0.5, 0.5};
+   //std::vector<G4double> reflectivity_Front = {0.044, 0.044};
+   std::vector<G4double> reflectivity_Front = {1.0, 1.0};
+   std::vector<G4double> efficiency_Front = {0.0, 0.0};
+   //std::vector<G4double> efficiency_Front = {1.0, 1.0};
+  
+   G4MaterialPropertiesTable* SMPT_Front = new G4MaterialPropertiesTable();
+
+   //SMPT_Front -> AddProperty("RINDEX",pp_Front,rindex_Front);
+   //SMPT_Front -> AddProperty("REALRINDEX",pp_Front,rrindex_Front);
+   //SMPT_Front -> AddProperty("IMAGINARYRINDEX",pp_Front,irindex_Front);
+   //SMPT_Front -> AddProperty("SPECULARLOBECONSTANT",pp_Front,specularlobe_Front);
+   //SMPT_Front -> AddProperty("SPECULARSPIKECONSTANT",pp_Front,specularspike_Front);
+   //SMPT_Front -> AddProperty("BACKSCATTERCONSTANT",pp_Front,backscatter_Front);
+   SMPT_Front -> AddProperty("REFLECTIVITY",pp_Front,reflectivity_Front);
+   SMPT_Front -> AddProperty("EFFICIENCY",pp_Front,efficiency_Front);
+
+   OpSurface_Front -> SetMaterialPropertiesTable(SMPT_Front);
+
+   //Sides
+
+   G4OpticalSurface* OpSurface_Side = new G4OpticalSurface("ScintillatorSideSurface");
+
+   G4LogicalBorderSurface* Surface_Side = new G4LogicalBorderSurface("ScintillatorSideSurface",physScintillator,physContainer,OpSurface_Side);
+
+   OpSurface_Side -> SetType(dielectric_metal);   
+   //OpSurface_Side -> SetType(dielectric_dielectric);
+   OpSurface_Side -> SetModel(glisur);
+   OpSurface_Side -> SetFinish(polished);
+   //OpSurface_Side -> SetFinish(ground);
+   //OpSurface_Side -> SetPolish(0.0); // not needed for SetFinish(polished). 0.0 is max roughness; <1 random: random point generated in a sphere of radius (1-polish) and corresponding vector is added to surface normal
+   //OpSurface_Side -> SetPolish(1.0);
+   //OpSurface_Side -> SetPolish(-1.0);
+
+   //OpSurface_Side -> SetType(dielectric_metal);
+   //OpSurface_Side -> SetType(dielectric_dielectric);
+   //OpSurface_Side -> SetModel(unified);
+   //OpSurface_Side -> SetFinish(polished);
+   //OpSurface_Side -> SetSigmaAlpha(sigma_alpha);
+   //OpSurface_Side -> SetFinish(polishedfrontpainted);
+   //OpSurface_Side -> SetFinish(polishedbackpainted);
+   //OpSurface_Side -> SetFinish(ground);
+   //OpSurface_Side -> SetFinish(groundfrontpainted);
+   //OpSurface_Side -> SetFinish(groundbackpainted);
+
+   std::vector<G4double> pp_Side = {2.39*eV, 3.31*eV};
+   //std::vector<G4double> specularlobe_Side = {0.0, 0.0};
+   //std::vector<G4double> specularspike_Side = {1.0, 1.0};
+   //std::vector<G4double> specularlobe_Side = {1.0, 1.0};
+   //std::vector<G4double> specularspike_Side = {0.0, 0.0};
+   //std::vector<G4double> backscatter_Side = {0.0, 0.0};
+   //std::vector<G4double> rindex_Side = {1.50, 1.50};  //Borosilicate glass - change to appropriate material not needed for front painted
+   //std::vector<G4double> rindex_Side = {1.00, 1.00}; //air
+   //std::vector<G4double> rindex_Side = {1.366, 0.29};  // Aluminum
+   //std::vector<G4double> rrindex_Side = {1.366, 0.29};  // Aluminum
+   //std::vector<G4double> irindex_Side = {7.405, 3.30};  // Aluminum
+   //std::vector<G4double> rrindex_Side = {0.001, 0.001};  // ~0
+   //std::vector<G4double> irindex_Side = {0.000, 0.000};  // ~0
+  
+   //std::vector<G4double> reflectivity_Side = {0.787, 0.787};
+   //std::vector<G4double> reflectivity_Side = {0.75, 0.75};
+   //std::vector<G4double> reflectivity_Side = {0.5, 0.5};
+   //std::vector<G4double> reflectivity_Side = {0.044, 0.044};
+   std::vector<G4double> reflectivity_Side = {1.0, 1.0};
+   std::vector<G4double> efficiency_Side = {0.0, 0.0};
+   //std::vector<G4double> efficiency_Side = {1.0, 1.0};
+  
+   G4MaterialPropertiesTable* SMPT_Side = new G4MaterialPropertiesTable();
+  
+   //SMPT_Side -> AddProperty("RINDEX",pp_Side,rindex_Side);
+   //SMPT_Side -> AddProperty("REALRINDEX",pp_Side,rrindex_Side);
+   //SMPT_Side -> AddProperty("IMAGINARYRINDEX",pp_Side,irindex_Side);
+   //SMPT_Side -> AddProperty("SPECULARLOBECONSTANT",pp_Side,specularlobe_Side);
+   //SMPT_Side -> AddProperty("SPECULARSPIKECONSTANT",pp_Side,specularspike_Side);
+   //SMPT_Side -> AddProperty("BACKSCATTERCONSTANT",pp_Side,backscatter_Side);   
+   SMPT_Side -> AddProperty("REFLECTIVITY",pp_Side,reflectivity_Side);
+   SMPT_Side -> AddProperty("EFFICIENCY",pp_Side,efficiency_Side);
+  
+   OpSurface_Side -> SetMaterialPropertiesTable(SMPT_Side);
+
+   ////Back 
+   ////G4OpticalSurface* OpSurface_Back = new G4OpticalSurface("Scintillator Back Surface");
+   //
+   //G4LogicalBorderSurface* Surface_Back = new G4LogicalBorderSurface("Scintillator Back Surface",physScintillator,physContainerBack,OpSurface_Back);
+   //
+   ////G4double sigma_alpha = 0.1;
+   //
+   //OpSurface_Back -> SetType(dielectric_dielectric);
+   ////OpSurface_Back -> SetType(dielectric_metal);
+   ////OpSurface_Back -> SetModel(glisur);
+   //OpSurface_Back -> SetModel(unified);
+   //OpSurface_Back -> SetFinish(polished);
+   ////OpSurface_Back -> SetSigmaAlpha(sigma_alpha);
+   //
+   //
+   //std::vector<G4double> pp_Back = {2.39*eV, 3.31*eV};
+   ////std::vector<G4double> specularlobe_Back = {0.3, 0.3};
+   ////std::vector<G4double> specularspike_Back = {0.2, 0.2};
+   ////std::vector<G4double> backscatter_Back = {0.1, 0.1};
+   //std::vector<G4double> rindex_Back = {1.50, 1.50};  //Borosilicate glass
+   ////std::vector<G4double> reflectivity_Back = {0.3, 0.5};
+   ////std::vector<G4double> reflectivity_Back = {1.0, 1.0};
+   ////std::vector<G4double> efficiency_Back = {0.8, 0.1};
+   ////std::vector<G4double> efficiency_Back = {1.0, 1.0};
+   //
+   //G4MaterialPropertiesTable* SMPT_Back = new G4MaterialPropertiesTable();
+   //
+   //SMPT_Back -> AddProperty("RINDEX",pp_Back,rindex_Back);
+   ////SMPT_Back -> AddProperty("SPECULARLOBECONSTANT",pp_Back,specularlobe_Back);
+   ////SMPT_Back -> AddProperty("SPECULARSPIKECONSTANT",pp_Back,specularspike_Back);
+   ////SMPT_Back -> AddProperty("BACKSCATTERCONSTANT",pp_Back,backscatter_Back);
+   ////SMPT_Back -> AddProperty("REFLECTIVITY",pp_Back,reflectivity_Back);
+   ////SMPT_Back -> AddProperty("EFFICIENCY",pp_Back,efficiency_Back;
+   //
+   //OpSurface_Back -> SetMaterialPropertiesTable(SMPT_Back);
+
+   ////PMT  Surface
+   //G4OpticalSurface* OpSurface_PMT = new G4OpticalSurface("Scintillator PMT Surface");
+   //
+   //G4LogicalBorderSurface* Surface_PMT = new G4LogicalBorderSurface("Scintillator PMT Surface",physContainerBack,physPMTubFront,OpSurface_PMT);
+   //
+   ////G4double sigma_alpha = 0.1;
+   //
+   //OpSurface_PMT -> SetType(dielectric_dielectric);
+   //OpSurface_PMT -> SetModel(glisur);
+   //OpSurface_PMT -> SetFinish(polished);
+   ////OpSurface_PMT -> SetSigmaAlpha(sigma_alpha);
+   //
+   //
+   //std::vector<G4double> pp_PMT = {2.39*eV, 3.31*eV};
+   ////std::vector<G4double> specularlobe_PMT = {0.3, 0.3};
+   ////std::vector<G4double> specularspike_PMT = {0.2, 0.2};
+   ////std::vector<G4double> PMTscatter_PMT = {0.1, 0.1};
+   //std::vector<G4double> rindex_PMT = {1.50, 1.50};   //Borosilicate glass
+   ////std::vector<G4double> reflectivity_PMT = {0.3, 0.5};
+   ////std::vector<G4double> efficiency_PMT = {0.8, 0.1};
+   //
+   //G4MaterialPropertiesTable* SMPT_PMT = new G4MaterialPropertiesTable();
+   //
+   //SMPT_PMT -> AddProperty("RINDEX",pp_PMT,rindex_PMT,NUM_PMT);
+   ////SMPT_PMT -> AddProperty("SPECULARLOBECONSTANT",pp_PMT,specularlobe_PMT,NUM_PMT);
+   ////SMPT_PMT -> AddProperty("SPECULARSPIKECONSTANT",pp_PMT,specularspike_PMT,NUM_PMT);
+   ////SMPT_PMT -> AddProperty("PMTSCATTERCONSTANT",pp_PMT,PMTscatter_PMT,NUM_PMT);
+   ////SMPT_PMT -> AddProperty("REFLECTIVITY",pp_PMT,reflectivity_PMT,NUM_PMT);
+   ////SMPT_PMT -> AddProperty("EFFICIENCY",pp_PMT,efficiency_PMT,NUM_PMT);
+   //
+   //OpSurface_PMT -> SetMaterialPropertiesTable(SMPT_PMT);
+
+  //Example 5.8 Dielectric-dielectric surface properties defined via the G4OpticalSurface
+  //
+  //G4VPhysicalVolume* volume1;
+  //G4VPhysicalVolume* volume2;
+  //
+  //G4OpticalSurface* OpSurface = new G4OpticalSurface("name");
+  //
+  //G4LogicalBorderSurface* Surface = new G4LogicalBorderSurface("name",volume1,volume2,OpSurface);
+  //
+  //G4double sigma_alpha = 0.1;
+  //
+  //OpSurface -> SetType(dielectric_dielectric);
+  //OpSurface -> SetModel(unified);
+  //OpSurface -> SetFinish(groundbackpainted);
+  //OpSurface -> SetSigmaAlpha(sigma_alpha);
+  //
+  //
+  //std::vector<G4double> pp = {2.39*eV, 3.31*eV};
+  //std::vector<G4double> specularlobe = {0.3, 0.3};
+  //std::vector<G4double> specularspike = {0.2, 0.2};
+  //std::vector<G4double> backscatter = {0.1, 0.1};
+  //std::vector<G4double> rindex = {1.35, 1.40};
+  //std::vector<G4double> reflectivity = {0.3, 0.5};
+  //std::vector<G4double> efficiency = {0.8, 0.1};
+  //
+  //G4MaterialPropertiesTable* SMPT = new G4MaterialPropertiesTable();
+  //
+  //SMPT -> AddProperty("RINDEX",pp,rindex,NUM);
+  //SMPT -> AddProperty("SPECULARLOBECONSTANT",pp,specularlobe,NUM);
+  //SMPT -> AddProperty("SPECULARSPIKECONSTANT",pp,specularspike,NUM);
+  //SMPT -> AddProperty("BACKSCATTERCONSTANT",pp,backscatter,NUM);
+  //SMPT -> AddProperty("REFLECTIVITY",pp,reflectivity,NUM);
+  //SMPT -> AddProperty("EFFICIENCY",pp,efficiency,NUM);
+  //
+  //OpSurface -> SetMaterialPropertiesTable(SMPT);
+
+  //Example 5.9. Dielectric metal surface properties defined via the G4OpticalSurface
+  //
+  //G4LogicalVolume* volume_log;
+  //
+  //G4OpticalSurface* OpSurface = new G4OpticalSurface("name");
+  //
+  //G4LogicalSkinSurface* Surface = new
+  //G4LogicalSkinSurface("name",volume_log,OpSurface);
+  //
+  //OpSurface -> SetType(dielectric_metal);
+  //OpSurface -> SetFinish(ground);
+  //OpSurface -> SetModel(glisur);
+  //
+  //G4double polish = 0.8;
+  //
+  //G4MaterialPropertiesTable *OpSurfaceProperty = new G4MaterialPropertiesTable();
+  //
+  //OpSurfaceProperty -> AddProperty("REFLECTIVITY",pp,reflectivity,NUM);
+  //OpSurfaceProperty -> AddProperty("EFFICIENCY",pp,efficiency,NUM);
+  //
+  //OpSurface -> SetMaterialPropertiesTable(OpSurfaceProperty);
+
+
+// Definition of logical volume to be analysed by G4
+// simNaISteppingAction* steppingAction = simNaISteppingAction::Instance();
+// steppingAction->SetVolume(logicScintillator);
+
+// Define visual attributes of volumes
+
+   //G4VisAttributes *WorldVisAtt= new G4VisAttributes(G4Colour(1.0,1.0,1.0)); //white
+   G4VisAttributes *WorldVisAtt= new G4VisAttributes(G4Colour(0.0,0.0,0.0)); //black
+   logicWorld->SetVisAttributes(WorldVisAtt); 
+
+   G4VisAttributes *ScintVisAtt= new G4VisAttributes(G4Colour(0.5,0.5,0.5)); //gray
+   logicScintillator->SetVisAttributes(ScintVisAtt); 
+
+   G4VisAttributes *ContainerVisAtt= new G4VisAttributes(G4Colour(0.0,1.0,1.0)); //cyan
+   logicContainer->SetVisAttributes(ContainerVisAtt);
+   logicContainerFront->SetVisAttributes(ContainerVisAtt);
+   logicContainerBack->SetVisAttributes(ContainerVisAtt);
+
+   //G4VisAttributes *PMTVisAtt= new G4VisAttributes(G4Colour(0.80,0.36,0.36));
+   G4VisAttributes *PMTVisAtt= new G4VisAttributes(G4Colour(0.5,0.0,0.0)); //maroon
+   logicPMTubFront->SetVisAttributes(PMTVisAtt);
+   logicPMTub->SetVisAttributes(PMTVisAtt);
+
+  //always return the physical World
+  return physWorld;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+//....oooOO0OOooo........oooOO0OOooo........oooOO0OOooo........oooOO0OOooo......
